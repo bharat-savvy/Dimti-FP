@@ -1,0 +1,1841 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DIMTHI FP SCHOOL — Student Identity Card Generator</title>
+
+  <!-- Tailwind CSS for responsive dashboard styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts matching the exact ID card typography & clean UI -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@700;800;900&family=Playfair+Display:ital,wght@1,700;1,800&display=swap" rel="stylesheet" />
+
+  <!-- JsBarcode for automatic Code 128 barcode generation from PEN -->
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+
+  <!-- html2canvas for crisp 300-DPI-ready PNG & A4 print batch snapshots -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+
+  <style>
+    /* Base typography */
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+
+    /* Canonical CR80 Landscape Card Canvas: 1012px x 638px (exact 85.6mm : 54mm ratio) */
+    .id-card-master {
+      width: 1012px;
+      height: 638px;
+      position: relative;
+      background-color: #ffffff;
+      border-radius: 26px;
+      border: 2px solid #93c5fd;
+      overflow: hidden;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* School Header Typography */
+    .card-school-title {
+      font-family: 'Montserrat', 'Inter', sans-serif;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      line-height: 1.05;
+    }
+
+    .card-school-subtitle {
+      font-family: 'Inter', sans-serif;
+      font-weight: 700;
+      letter-spacing: 0.005em;
+    }
+
+    .card-footer-motto {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 700;
+      font-style: italic;
+      letter-spacing: 0.01em;
+    }
+
+    /* Custom subtle range slider styling */
+    input[type="range"] {
+      accent-color: #082f73;
+    }
+
+    /* Print Cut Guides Overlay (optional in preview, always on A4 sheet) */
+    .cut-guides-overlay {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      border: 1.5px dashed rgba(239, 68, 68, 0.55);
+      border-radius: 26px;
+      z-index: 40;
+    }
+
+    /* Dedicated A4 Bulk Print Layout (Hidden on screen, active only during window.print()) */
+    #a4-print-root {
+      display: none;
+    }
+
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 8mm 10mm;
+      }
+
+      html, body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        height: auto !important;
+      }
+
+      /* Hide all interactive dashboard UI during printing */
+      #app-dashboard,
+      #toast-container,
+      #csv-modal,
+      #offscreen-capture-stage {
+        display: none !important;
+      }
+
+      /* Show A4 print sheets */
+      #a4-print-root {
+        display: block !important;
+        width: 100%;
+      }
+
+      .a4-page {
+        width: 190mm;
+        height: 277mm;
+        display: grid;
+        grid-template-columns: repeat(2, 85.6mm);
+        grid-template-rows: repeat(4, 54mm);
+        column-gap: 10mm;
+        row-gap: 11mm;
+        justify-content: center;
+        align-content: center;
+        page-break-after: always;
+        break-after: page;
+        box-sizing: border-box;
+      }
+
+      .a4-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .a4-card-slot {
+        width: 85.6mm;
+        height: 54mm;
+        position: relative;
+        box-sizing: border-box;
+      }
+
+      .a4-card-slot img {
+        width: 85.6mm;
+        height: 54mm;
+        display: block;
+        border-radius: 3.18mm;
+        object-fit: cover;
+      }
+
+      /* Corner crop / cut marks around each CR80 card */
+      .crop-mark {
+        position: absolute;
+        width: 3.5mm;
+        height: 3.5mm;
+        border-color: #64748b;
+        border-style: solid;
+        pointer-events: none;
+      }
+      .crop-tl { top: -1.5mm; left: -1.5mm; border-width: 0.3mm 0 0 0.3mm; }
+      .crop-tr { top: -1.5mm; right: -1.5mm; border-width: 0.3mm 0.3mm 0 0; }
+      .crop-bl { bottom: -1.5mm; left: -1.5mm; border-width: 0 0 0.3mm 0.3mm; }
+      .crop-br { bottom: -1.5mm; right: -1.5mm; border-width: 0 0.3mm 0.3mm 0; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container (Replaces alert/confirm) -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Hidden Offscreen 1012x638 Staging Container for Unscaled High-DPI Capture -->
+  <div id="offscreen-capture-stage" style="position: fixed; left: -10000px; top: 0; width: 1012px; height: 638px; overflow: hidden; pointer-events: none; z-index: -1;"></div>
+
+  <!-- Hidden A4 Print Root (Populated dynamically before printing) -->
+  <div id="a4-print-root" aria-hidden="true"></div>
+
+  <!-- Main Interactive Dashboard -->
+  <div id="app-dashboard" class="flex-1 flex flex-col">
+
+    <!-- Top Application Navigation Bar -->
+    <header class="bg-[#082f73] text-white shadow-md border-b border-blue-900">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-inner shrink-0 border-2 border-[#facc15]">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="8" r="4" fill="#f59e0b" />
+              <path d="M4 17C7 15.5 10 16 12 17.5C14 16 17 15.5 20 17V11C17 9.5 14 10 12 11.5C10 10 7 9.5 4 11V17Z" fill="#082f73" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-base sm:text-lg font-extrabold tracking-tight leading-none">DIMTHI FP SCHOOL</h1>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#facc15] text-[#082f73]">
+                ID Studio Pro
+              </span>
+            </div>
+            <p class="text-xs text-blue-200 mt-0.5">Live Student Identity Card Generator • CR80 (85.6 × 54 mm)</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 sm:gap-3">
+          <span class="hidden md:inline-flex items-center gap-1.5 text-xs bg-blue-900/70 border border-blue-700/70 px-3 py-1.5 rounded-lg text-blue-100">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            Auto Code 128 PEN Barcode
+          </span>
+          <button
+            type="button"
+            id="open-csv-modal-btn"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/20 active:bg-white/25 text-white border border-white/20 transition cursor-pointer"
+          >
+            <svg class="w-4 h-4 text-[#facc15]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            CSV Bulk Import
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Two-Column Workspace -->
+    <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- LEFT PANEL: Student Entry Form & Framing Controls (5 Columns on Desktop) -->
+      <section class="lg:col-span-5 flex flex-col gap-5">
+
+        <!-- Student Details Card -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5 sm:p-6">
+          <div class="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Student Details</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Type below to update the ID card in real time</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                id="load-sample-btn"
+                title="Restore sample student"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 transition cursor-pointer"
+              >
+                Sample
+              </button>
+              <button
+                type="button"
+                id="clear-form-btn"
+                title="Clear fields for next student"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+              >
+                Clear Form
+              </button>
+            </div>
+          </div>
+
+          <form id="student-form" class="space-y-3.5" onsubmit="return false;">
+            <!-- Name -->
+            <div>
+              <label for="input-name" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                Student Name
+              </label>
+              <input
+                id="input-name"
+                type="text"
+                value="Md. Rafiq Alam"
+                placeholder="e.g. Md. Rafiq Alam"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+              />
+            </div>
+
+            <!-- Father & Mother -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label for="input-father" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Father's Name
+                </label>
+                <input
+                  id="input-father"
+                  type="text"
+                  value="Md. Saiful Islam"
+                  placeholder="e.g. Md. Saiful Islam"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+                />
+              </div>
+              <div>
+                <label for="input-mother" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Mother's Name
+                </label>
+                <input
+                  id="input-mother"
+                  type="text"
+                  value="Mrs. Rokeya Begum"
+                  placeholder="e.g. Mrs. Rokeya Begum"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+                />
+              </div>
+            </div>
+
+            <!-- D.O.B & PEN -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label for="input-dob" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  D.O.B (DD-MM-YYYY)
+                </label>
+                <div class="relative flex items-center">
+                  <input
+                    id="input-dob"
+                    type="text"
+                    value="15-08-2016"
+                    placeholder="DD-MM-YYYY"
+                    class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+                  />
+                  <!-- Native date picker trigger that converts YYYY-MM-DD to DD-MM-YYYY -->
+                  <label
+                    for="native-dob-picker"
+                    title="Pick date from calendar"
+                    class="absolute right-2 p-1.5 rounded-lg text-slate-500 hover:text-[#082f73] hover:bg-slate-100 cursor-pointer transition"
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <input id="native-dob-picker" type="date" class="sr-only" />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label for="input-pen" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    PEN Number
+                  </label>
+                  <span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                    Barcode Linked
+                  </span>
+                </div>
+                <input
+                  id="input-pen"
+                  type="text"
+                  value="1234567890"
+                  placeholder="e.g. 1234567890"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+                />
+              </div>
+            </div>
+
+            <!-- Mobile & Village -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label for="input-mob" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Mobile Number
+                </label>
+                <input
+                  id="input-mob"
+                  type="tel"
+                  value="9876543210"
+                  placeholder="e.g. 9876543210"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+                />
+              </div>
+              <div>
+                <label for="input-village" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Village
+                </label>
+                <input
+                  id="input-village"
+                  type="text"
+                  value="Dimthi"
+                  placeholder="e.g. Dimthi"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#082f73] focus:border-[#082f73] transition"
+                />
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <!-- Student Photo Upload & Framing Controls -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Student Photo & Framing</h2>
+              <p class="text-xs text-slate-500">Upload passport portrait & adjust crop position</p>
+            </div>
+            <button
+              type="button"
+              id="remove-photo-btn"
+              class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 transition cursor-pointer"
+            >
+              Remove Photo
+            </button>
+          </div>
+
+          <!-- Drag & Drop Photo Zone -->
+          <div
+            id="photo-dropzone"
+            class="border-2 border-dashed border-slate-300 hover:border-[#082f73] bg-slate-50/70 hover:bg-blue-50/40 rounded-xl p-4 text-center transition cursor-pointer"
+          >
+            <input id="photo-file-input" type="file" accept="image/*" class="hidden" />
+            <div class="flex flex-col items-center justify-center gap-1.5">
+              <div class="w-10 h-10 rounded-full bg-blue-100 text-[#082f73] flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+              </div>
+              <p class="text-sm font-semibold text-slate-800">
+                Click to upload or drag & drop student photo
+              </p>
+              <p class="text-xs text-slate-500">JPG, PNG, or WEBP • Auto-fits blue studio portrait frame</p>
+            </div>
+          </div>
+
+          <!-- Photo Zoom & Pan Sliders -->
+          <div class="mt-4 pt-4 border-t border-slate-100 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Photo Framing Sliders</span>
+              <button
+                type="button"
+                id="reset-framing-btn"
+                class="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                Reset Position
+              </button>
+            </div>
+
+            <!-- Zoom -->
+            <div class="grid grid-cols-12 items-center gap-2">
+              <label for="photo-zoom" class="col-span-3 text-xs font-medium text-slate-600">Zoom</label>
+              <input id="photo-zoom" type="range" min="100" max="220" value="100" class="col-span-7 h-1.5 bg-slate-200 rounded-lg cursor-pointer" />
+              <span id="photo-zoom-val" class="col-span-2 text-right text-xs font-mono font-semibold text-slate-700">100%</span>
+            </div>
+
+            <!-- Horizontal Pan -->
+            <div class="grid grid-cols-12 items-center gap-2">
+              <label for="photo-pan-x" class="col-span-3 text-xs font-medium text-slate-600">Left / Right</label>
+              <input id="photo-pan-x" type="range" min="-100" max="100" value="0" class="col-span-7 h-1.5 bg-slate-200 rounded-lg cursor-pointer" />
+              <span id="photo-pan-x-val" class="col-span-2 text-right text-xs font-mono font-semibold text-slate-700">0px</span>
+            </div>
+
+            <!-- Vertical Pan -->
+            <div class="grid grid-cols-12 items-center gap-2">
+              <label for="photo-pan-y" class="col-span-3 text-xs font-medium text-slate-600">Up / Down</label>
+              <input id="photo-pan-y" type="range" min="-100" max="100" value="0" class="col-span-7 h-1.5 bg-slate-200 rounded-lg cursor-pointer" />
+              <span id="photo-pan-y-val" class="col-span-2 text-right text-xs font-mono font-semibold text-slate-700">0px</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible School Template & Branding Overrides Accordion -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 overflow-hidden">
+          <button
+            type="button"
+            id="branding-accordion-toggle"
+            aria-expanded="false"
+            class="w-full px-5 sm:px-6 py-4 flex items-center justify-between text-left hover:bg-slate-50 transition cursor-pointer"
+          >
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg bg-blue-50 text-[#082f73] flex items-center justify-center">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </span>
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">School Template & Branding Overrides</h3>
+                <p class="text-xs text-slate-500">Optional custom signature, crest, background PNG, or DISE text</p>
+              </div>
+            </div>
+            <svg id="branding-chevron" class="w-5 h-5 text-slate-400 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
+          <div id="branding-accordion-panel" class="hidden px-5 sm:px-6 pb-5 pt-2 border-t border-slate-100 space-y-4">
+            <div class="grid grid-cols-1 gap-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">School Name</label>
+                <input id="brand-school-name" type="text" value="DIMTHI FP SCHOOL" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold" />
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Address / Circle</label>
+                  <input id="brand-school-sub" type="text" value="Dimthi, Islampur South Circle, U/D" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">DISE Code Badge</label>
+                  <input id="brand-dise" type="text" value="DISE : 19040805302" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold" />
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Bottom Motto</label>
+                <input id="brand-motto" type="text" value="Education for a Better Tomorrow" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs italic" />
+              </div>
+            </div>
+
+            <!-- Asset Overrides -->
+            <div class="space-y-2.5 pt-2 border-t border-slate-100">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Custom Principal Signature PNG</label>
+                <input id="upload-custom-sig" type="file" accept="image/*" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#082f73] hover:file:bg-blue-100 cursor-pointer" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Custom School Crest PNG</label>
+                <input id="upload-custom-crest" type="file" accept="image/*" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#082f73] hover:file:bg-blue-100 cursor-pointer" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Custom Blank Master Template PNG (Optional)</label>
+                <input id="upload-custom-bg" type="file" accept="image/*" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#082f73] hover:file:bg-blue-100 cursor-pointer" />
+              </div>
+            </div>
+
+            <div class="pt-2 flex justify-end">
+              <button
+                type="button"
+                id="reset-branding-btn"
+                class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+              >
+                Reset Branding to Default
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: Live Preview, Export Toolbar & A4 Batch Queue (7 Columns on Desktop) -->
+      <section class="lg:col-span-7 flex flex-col gap-5">
+
+        <!-- Live ID Card Preview Container -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-4 sm:p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div class="flex items-center gap-2">
+              <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+              <h2 class="text-base font-bold text-slate-900">Live Identity Card Preview</h2>
+              <span class="text-xs text-slate-400 font-medium hidden sm:inline">(1012 × 638 px Master)</span>
+            </div>
+
+            <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+              <input id="toggle-cut-guides" type="checkbox" class="rounded border-slate-300 text-[#082f73] focus:ring-[#082f73]" />
+              Show Trim Guides
+            </label>
+          </div>
+
+          <!-- Responsive Scaling Stage for the 1012x638 Master Card -->
+          <div class="w-full bg-slate-100/90 rounded-2xl p-3 sm:p-6 border border-slate-200/80 flex items-center justify-center overflow-hidden">
+            <div id="preview-scale-outer" class="relative mx-auto" style="width: 100%; max-width: 680px;">
+              <div id="preview-scale-inner" style="transform-origin: top left;">
+
+                <!-- ============================================================ -->
+                <!-- EXACT MASTER ID CARD TEMPLATE (1012px x 638px CR80 LANDSCAPE) -->
+                <!-- ============================================================ -->
+                <div id="id-card-master" class="id-card-master shadow-xl">
+
+                  <!-- Optional Custom Blank Master Background Image Override -->
+                  <img
+                    id="card-custom-bg-img"
+                    src=""
+                    alt=""
+                    class="hidden absolute inset-0 w-full h-full object-cover z-0"
+                  />
+
+                  <!-- Default Vector Artwork Layer (Waves, Crest, Sub-header, Signature, Footer) -->
+                  <div id="card-vector-artwork" class="absolute inset-0 z-0 pointer-events-none">
+                    <!-- Subtle Soft Blue Diagonal Background Swoosh on Right -->
+                    <svg width="1012" height="638" viewBox="0 0 1012 638" fill="none" class="absolute inset-0">
+                      <defs>
+                        <linearGradient id="softSwooshGrad" x1="650" y1="150" x2="1012" y2="580" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stop-color="#dbeafe" stop-opacity="0.15" />
+                          <stop offset="55%" stop-color="#bfdbfe" stop-opacity="0.45" />
+                          <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.3" />
+                        </linearGradient>
+                        <linearGradient id="softSwooshGrad2" x1="780" y1="220" x2="1012" y2="560" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stop-color="#eff6ff" stop-opacity="0.2" />
+                          <stop offset="100%" stop-color="#bfdbfe" stop-opacity="0.5" />
+                        </linearGradient>
+                      </defs>
+                      <path d="M1012 125 C 895 265, 765 415, 620 568 L 1012 568 Z" fill="url(#softSwooshGrad)" />
+                      <path d="M1012 195 C 920 315, 835 435, 745 568 L 1012 568 Z" fill="url(#softSwooshGrad2)" />
+                    </svg>
+
+                    <!-- TOP HEADER BANNER: Yellow Accent Wave + Deep Royal Navy Wave -->
+                    <svg width="1012" height="205" viewBox="0 0 1012 205" fill="none" class="absolute top-0 left-0">
+                      <!-- Bright Yellow/Gold Accent Wave (#facc15) -->
+                      <path
+                        d="M0 0 L1012 0 L1012 114 C 895 154, 710 164, 506 164 C 315 164, 145 164, 0 112 Z"
+                        fill="#facc15"
+                      />
+                      <!-- Deep Royal Navy Blue Top Wave (#082f73) -->
+                      <path
+                        d="M0 0 L1012 0 L1012 92 C 895 138, 710 153, 506 153 C 315 153, 145 153, 0 88 Z"
+                        fill="#082f73"
+                      />
+                    </svg>
+
+                    <!-- SUB-HEADER HORIZONTAL BLUE RULES flanking IDENTITY CARD pill -->
+                    <div style="position: absolute; top: 185px; left: 24px; width: 274px; height: 3.5px; background-color: #082f73; border-radius: 2px;"></div>
+                    <div style="position: absolute; top: 185px; right: 24px; width: 274px; height: 3.5px; background-color: #082f73; border-radius: 2px;"></div>
+
+                    <!-- BOTTOM FOOTER BANNER: Yellow Wave + Deep Navy Blue Bar -->
+                    <svg width="1012" height="100" viewBox="0 0 1012 100" fill="none" class="absolute bottom-0 left-0">
+                      <!-- Bright Yellow Wave (#facc15) -->
+                      <path
+                        d="M0 36 C 240 2, 772 2, 1012 36 L 1012 100 L 0 100 Z"
+                        fill="#facc15"
+                      />
+                      <!-- Deep Royal Navy Blue Bottom Bar (#082f73) -->
+                      <path
+                        d="M0 46 C 240 12, 772 12, 1012 46 L 1012 100 L 0 100 Z"
+                        fill="#082f73"
+                      />
+                    </svg>
+                  </div>
+
+                  <!-- SCHOOL CREST BADGE (Top Left Overlapping Waves) -->
+                  <div
+                    id="card-crest-wrapper"
+                    style="position: absolute; top: 12px; left: 56px; width: 158px; height: 158px; z-index: 15;"
+                  >
+                    <!-- Custom Crest Image Override (Hidden by default) -->
+                    <img
+                      id="card-custom-crest-img"
+                      src=""
+                      alt="School Crest"
+                      class="hidden w-full h-full object-contain rounded-full bg-white p-1 shadow-md"
+                    />
+
+                    <!-- Default Detailed SVG School Crest -->
+                    <svg id="card-default-crest-svg" width="158" height="158" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <!-- Outer White Disc -->
+                      <circle cx="90" cy="84" r="78" fill="#ffffff" />
+                      <!-- Thin Dark Navy Inner Ring -->
+                      <circle cx="90" cy="84" r="72" stroke="#082f73" stroke-width="2.5" fill="#ffffff" />
+
+                      <!-- Radiant Sunburst Rays -->
+                      <g stroke="#f59e0b" stroke-linecap="round">
+                        <line x1="90" y1="22" x2="90" y2="39" stroke-width="2.6" />
+                        <line x1="77" y1="24" x2="81" y2="40" stroke-width="2.2" />
+                        <line x1="103" y1="24" x2="99" y2="40" stroke-width="2.2" />
+                        <line x1="65" y1="29" x2="73" y2="43" stroke-width="2.4" />
+                        <line x1="115" y1="29" x2="107" y2="43" stroke-width="2.4" />
+                        <line x1="55" y1="37" x2="66" y2="48" stroke-width="2.2" />
+                        <line x1="125" y1="37" x2="114" y2="48" stroke-width="2.2" />
+                        <line x1="47" y1="47" x2="61" y2="54" stroke-width="2.4" />
+                        <line x1="133" y1="47" x2="119" y2="54" stroke-width="2.4" />
+                        <line x1="42" y1="58" x2="57" y2="61" stroke-width="2.0" />
+                        <line x1="138" y1="58" x2="123" y2="61" stroke-width="2.0" />
+                      </g>
+
+                      <!-- Rising Golden Sun -->
+                      <defs>
+                        <linearGradient id="crestSunGrad" x1="90" y1="40" x2="90" y2="72" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stop-color="#facc15" />
+                          <stop offset="100%" stop-color="#f59e0b" />
+                        </linearGradient>
+                      </defs>
+                      <path d="M64 68 A 26 26 0 0 1 116 68 Z" fill="url(#crestSunGrad)" stroke="#d97706" stroke-width="1.2" />
+
+                      <!-- Left Green Laurel Wreath -->
+                      <g fill="#15803d">
+                        <path d="M52 126 C 36 112, 31 86, 42 60" stroke="#15803d" stroke-width="2.4" fill="none" stroke-linecap="round" />
+                        <ellipse cx="43" cy="63" rx="3.5" ry="7.5" transform="rotate(-25 43 63)" />
+                        <ellipse cx="35" cy="74" rx="3.5" ry="8" transform="rotate(-48 35 74)" />
+                        <ellipse cx="45" cy="76" rx="3.2" ry="7" transform="rotate(15 45 76)" />
+                        <ellipse cx="33" cy="88" rx="3.5" ry="8" transform="rotate(-65 33 88)" />
+                        <ellipse cx="44" cy="90" rx="3.2" ry="7" transform="rotate(5 44 90)" />
+                        <ellipse cx="35" cy="102" rx="3.5" ry="8" transform="rotate(-80 35 102)" />
+                        <ellipse cx="46" cy="103" rx="3.2" ry="7" transform="rotate(-10 46 103)" />
+                        <ellipse cx="41" cy="115" rx="3.5" ry="8" transform="rotate(-95 41 115)" />
+                        <ellipse cx="51" cy="114" rx="3.2" ry="7" transform="rotate(-25 51 114)" />
+                      </g>
+
+                      <!-- Right Green Laurel Wreath -->
+                      <g fill="#15803d">
+                        <path d="M128 126 C 144 112, 149 86, 138 60" stroke="#15803d" stroke-width="2.4" fill="none" stroke-linecap="round" />
+                        <ellipse cx="137" cy="63" rx="3.5" ry="7.5" transform="rotate(25 137 63)" />
+                        <ellipse cx="145" cy="74" rx="3.5" ry="8" transform="rotate(48 145 74)" />
+                        <ellipse cx="135" cy="76" rx="3.2" ry="7" transform="rotate(-15 135 76)" />
+                        <ellipse cx="147" cy="88" rx="3.5" ry="8" transform="rotate(65 147 88)" />
+                        <ellipse cx="136" cy="90" rx="3.2" ry="7" transform="rotate(-5 136 90)" />
+                        <ellipse cx="145" cy="102" rx="3.5" ry="8" transform="rotate(80 145 102)" />
+                        <ellipse cx="134" cy="103" rx="3.2" ry="7" transform="rotate(10 134 103)" />
+                        <ellipse cx="139" cy="115" rx="3.5" ry="8" transform="rotate(95 139 115)" />
+                        <ellipse cx="129" cy="114" rx="3.2" ry="7" transform="rotate(25 129 114)" />
+                      </g>
+
+                      <!-- Open Book in Center -->
+                      <g>
+                        <!-- Outer Navy Book Cover -->
+                        <path d="M52 72 C 67 69, 80 72, 90 78 C 100 72, 113 69, 128 72 L 132 114 C 115 110, 101 113, 90 120 C 79 113, 65 110, 48 114 Z" fill="#082f73" />
+                        <!-- Left White Page -->
+                        <path d="M56 75 C 69 72, 80 75, 88.5 80.5 L 88.5 115 C 79 109.5, 67 107, 53 110 Z" fill="#ffffff" />
+                        <!-- Right White Page -->
+                        <path d="M124 75 C 111 72, 100 75, 91.5 80.5 L 91.5 115 C 101 109.5, 113 107, 127 110 Z" fill="#ffffff" />
+                        <!-- Page Lines Left -->
+                        <path d="M60 82 C 70 80, 78 82, 85 86" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <path d="M59 89 C 69 87, 78 89, 85 93" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <path d="M58 96 C 69 94, 78 96, 85 100" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <path d="M57 103 C 68 101, 78 103, 85 107" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <!-- Page Lines Right -->
+                        <path d="M120 82 C 110 80, 102 82, 95 86" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <path d="M121 89 C 111 87, 102 89, 95 93" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <path d="M122 96 C 111 94, 102 96, 95 100" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                        <path d="M123 103 C 112 101, 102 103, 95 107" stroke="#082f73" stroke-width="1.5" stroke-linecap="round" />
+                      </g>
+
+                      <!-- Bottom Curved Dark Navy Motto Ribbon -->
+                      <g>
+                        <!-- Left & Right Ribbon Tails -->
+                        <path d="M26 135 L 44 131 L 46 147 L 23 151 L 30 142 Z" fill="#082f73" stroke="#ffffff" stroke-width="1.5" />
+                        <path d="M154 135 L 136 131 L 134 147 L 157 151 L 150 142 Z" fill="#082f73" stroke="#ffffff" stroke-width="1.5" />
+                        <!-- Main Curved Ribbon Arch -->
+                        <path d="M35 129 C 70 119, 110 119, 145 129 L 142 146 C 109 136, 71 136, 38 146 Z" fill="#082f73" stroke="#ffffff" stroke-width="1.8" />
+                        <!-- Curved Text Path -->
+                        <defs>
+                          <path id="crestRibbonTextPath" d="M 41 139 C 72 130, 108 130, 139 139" />
+                        </defs>
+                        <text fill="#ffffff" font-family="Inter, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.2">
+                          <textPath href="#crestRibbonTextPath" startOffset="50%" text-anchor="middle">
+                            Learn • Grow • Excel
+                          </textPath>
+                        </text>
+                      </g>
+                    </svg>
+                  </div>
+
+                  <!-- SCHOOL TITLE BLOCK (Top Right Header Area) -->
+                  <div style="position: absolute; top: 18px; left: 232px; right: 26px; text-align: center; z-index: 15;">
+                    <div
+                      id="card-school-title"
+                      class="card-school-title text-white uppercase"
+                      style="font-size: 51px; text-shadow: 0 2px 4px rgba(0,0,0,0.18);"
+                    >
+                      DIMTHI FP SCHOOL
+                    </div>
+                    <div
+                      id="card-school-subtitle"
+                      class="card-school-subtitle text-white"
+                      style="font-size: 23px; margin-top: 4px;"
+                    >
+                      Dimthi, Islampur South Circle, U/D
+                    </div>
+                  </div>
+
+                  <!-- DISE CODE YELLOW PILL BADGE -->
+                  <div
+                    style="position: absolute; top: 118px; left: 386px; width: 392px; height: 39px; background-color: #facc15; border-radius: 12px; display: flex; align-items: center; justify-content: center; z-index: 16; box-shadow: 0 2px 5px rgba(8,47,115,0.14);"
+                  >
+                    <span
+                      id="card-dise-text"
+                      style="font-family: 'Inter', sans-serif; font-weight: 800; font-size: 23px; color: #0f172a; letter-spacing: 0.01em;"
+                    >
+                      DISE : 19040805302
+                    </span>
+                  </div>
+
+                  <!-- IDENTITY CARD DARK NAVY PILL BADGE -->
+                  <div
+                    style="position: absolute; top: 164px; left: 296px; width: 420px; height: 45px; background-color: #082f73; border-radius: 15px; display: flex; align-items: center; justify-content: center; z-index: 16;"
+                  >
+                    <span
+                      style="font-family: 'Inter', sans-serif; font-weight: 800; font-size: 26px; color: #ffffff; letter-spacing: 0.05em;"
+                    >
+                      IDENTITY CARD
+                    </span>
+                  </div>
+
+                  <!-- STUDENT PHOTO FRAME (Left) -->
+                  <div
+                    style="position: absolute; top: 196px; left: 48px; width: 230px; height: 286px; border-radius: 18px; border: 3.5px solid #082f73; background: linear-gradient(180deg, #56a3fa 0%, #2563eb 100%); overflow: hidden; z-index: 15; box-shadow: 0 3px 10px rgba(8,47,115,0.12);"
+                  >
+                    <!-- Default Placeholder Student Avatar (Shown when no photo is uploaded) -->
+                    <div id="card-photo-placeholder" class="w-full h-full flex flex-col items-center justify-end relative">
+                      <svg width="224" height="278" viewBox="0 0 224 278" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <!-- Soft Studio Highlight -->
+                        <circle cx="112" cy="115" r="78" fill="#93c5fd" fill-opacity="0.28" />
+                        <!-- Maroon School Uniform Shirt & Striped Tie -->
+                        <path d="M24 278 C 28 228, 62 210, 112 210 C 162 210, 196 228, 200 278 Z" fill="#7f1d1d" />
+                        <path d="M84 206 L 112 232 L 140 206 L 132 194 L 92 194 Z" fill="#991b1b" />
+                        <!-- Neck -->
+                        <rect x="96" y="172" width="32" height="36" rx="14" fill="#f1c29b" />
+                        <!-- Striped Navy/Red Tie -->
+                        <polygon points="105,222 119,222 124,278 100,278" fill="#1e3a8a" />
+                        <line x1="103" y1="236" x2="120" y2="244" stroke="#ffffff" stroke-width="2.5" />
+                        <line x1="102" y1="252" x2="122" y2="261" stroke="#dc2626" stroke-width="3" />
+                        <line x1="101" y1="268" x2="123" y2="277" stroke="#ffffff" stroke-width="2.5" />
+                        <!-- Ears -->
+                        <ellipse cx="64" cy="126" rx="8" ry="14" fill="#e5b087" />
+                        <ellipse cx="160" cy="126" rx="8" ry="14" fill="#e5b087" />
+                        <!-- Face -->
+                        <path d="M66 105 C 66 72, 158 72, 158 105 C 158 148, 142 180, 112 180 C 82 180, 66 148, 66 105 Z" fill="#f6cba7" />
+                        <!-- Hair -->
+                        <path d="M63 114 C 60 66, 86 48, 116 48 C 148 48, 165 68, 161 114 C 157 90, 146 78, 114 78 C 84 78, 69 90, 63 114 Z" fill="#1e293b" />
+                        <!-- Eyes & Smile -->
+                        <circle cx="93" cy="120" r="4.5" fill="#1e293b" />
+                        <circle cx="131" cy="120" r="4.5" fill="#1e293b" />
+                        <path d="M84 111 Q 93 107 101 111" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round" />
+                        <path d="M123 111 Q 131 107 140 111" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round" />
+                        <path d="M108 124 L 112 138 L 116 138" stroke="#d99b6c" stroke-width="2.2" stroke-linecap="round" />
+                        <path d="M98 151 Q 112 161 126 151" stroke="#9a3412" stroke-width="2.6" stroke-linecap="round" fill="none" />
+                      </svg>
+                      <span class="absolute bottom-2 px-2.5 py-0.5 rounded-full bg-white/90 text-[#082f73] text-[11px] font-bold shadow-sm">
+                        Upload Photo
+                      </span>
+                    </div>
+
+                    <!-- Uploaded Student Photo Element -->
+                    <img
+                      id="card-student-photo"
+                      src=""
+                      alt="Student Portrait"
+                      class="hidden w-full h-full object-cover"
+                      style="transform: scale(1) translate(0px, 0px); transform-origin: center center;"
+                    />
+                  </div>
+
+                  <!-- STUDENT DETAILS TABLE (Center-Right) -->
+                  <div
+                    style="position: absolute; top: 222px; left: 316px; right: 32px; z-index: 15; font-family: 'Inter', sans-serif;"
+                  >
+                    <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                      <tbody>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">Name</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-name" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Md. Rafiq Alam</td>
+                        </tr>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">Father</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-father" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Md. Saiful Islam</td>
+                        </tr>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">Mother</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-mother" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Mrs. Rokeya Begum</td>
+                        </tr>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">D.O.B</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-dob" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">15-08-2016</td>
+                        </tr>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">PEN</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-pen" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">1234567890</td>
+                        </tr>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">Mob</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-mob" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">9876543210</td>
+                        </tr>
+                        <tr style="height: 39px;">
+                          <td style="width: 136px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">Village</td>
+                          <td style="width: 24px; font-weight: 800; font-size: 24px; color: #082f73; vertical-align: middle;">:</td>
+                          <td id="card-val-village" style="font-weight: 600; font-size: 24px; color: #0f172a; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Dimthi</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <!-- DYNAMIC CODE 128 BARCODE (Bottom Left below Student Photo) -->
+                  <div
+                    style="position: absolute; top: 500px; left: 36px; width: 398px; height: 58px; display: flex; align-items: center; justify-content: flex-start; z-index: 15; overflow: hidden;"
+                  >
+                    <svg id="card-barcode-svg" width="396" height="58" style="display: block; max-width: 100%; height: 58px;"></svg>
+                  </div>
+
+                  <!-- PRINCIPAL SIGNATURE BLOCK (Bottom Right above Yellow Wave) -->
+                  <div
+                    style="position: absolute; bottom: 72px; right: 32px; width: 244px; text-align: center; z-index: 15;"
+                  >
+                    <!-- Custom Signature Image Override -->
+                    <img
+                      id="card-custom-sig-img"
+                      src=""
+                      alt="Principal Signature"
+                      class="hidden mx-auto max-h-14 object-contain mb-[-4px]"
+                      style="mix-blend-mode: multiply;"
+                    />
+
+                    <!-- Default Green Calligraphic Ink Signature SVG (#15803d) -->
+                    <svg
+                      id="card-default-sig-svg"
+                      width="196"
+                      height="52"
+                      viewBox="0 0 210 56"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      style="display: block; margin: 0 auto -3px auto;"
+                    >
+                      <path
+                        d="M28 45 C 34 24, 52 8, 60 10 C 66 12, 46 38, 38 45 C 48 39, 64 28, 72 28 C 76 28, 68 41, 74 41 C 80 41, 90 29, 95 29 C 99 29, 93 40, 99 40 C 106 40, 118 22, 123 19 C 126 17, 114 39, 120 40 C 126 41, 135 30, 141 30 C 145 30, 140 39, 146 39 C 152 39, 160 31, 166 31 C 171 31, 168 38, 178 36 C 185 34, 192 31, 198 29"
+                        stroke="#15803d"
+                        stroke-width="3.2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                      <path
+                        d="M36 33 C 54 31, 70 29, 84 28"
+                        stroke="#15803d"
+                        stroke-width="2.4"
+                        stroke-linecap="round"
+                      />
+                    </svg>
+
+                    <!-- Signature Rule Line -->
+                    <div style="width: 100%; height: 2.2px; background-color: #082f73;"></div>
+
+                    <!-- Signature Label -->
+                    <div
+                      style="font-family: 'Inter', sans-serif; font-weight: 800; font-size: 19px; color: #082f73; margin-top: 4px; letter-spacing: 0.005em;"
+                    >
+                      Principal Signature
+                    </div>
+                  </div>
+
+                  <!-- BOTTOM FOOTER MOTTO TEXT -->
+                  <div
+                    style="position: absolute; bottom: 13px; left: 0; right: 0; text-align: center; z-index: 16;"
+                  >
+                    <span
+                      id="card-footer-motto"
+                      class="card-footer-motto text-white"
+                      style="font-size: 26px; text-shadow: 0 1px 3px rgba(0,0,0,0.25);"
+                    >
+                      Education for a Better Tomorrow
+                    </span>
+                  </div>
+
+                  <!-- Optional Trim / Cut Guide Overlay -->
+                  <div id="card-cut-guides" class="cut-guides-overlay hidden"></div>
+                </div>
+                <!-- ============================================================ -->
+
+              </div>
+            </div>
+          </div>
+
+          <!-- Primary Export & Queue Action Buttons -->
+          <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              id="download-png-btn"
+              class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl font-bold text-sm text-white bg-[#082f73] hover:bg-blue-900 active:scale-[0.99] shadow-sm transition cursor-pointer"
+            >
+              <svg class="w-5 h-5 text-[#facc15]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              Download PNG (High-Res)
+            </button>
+
+            <button
+              type="button"
+              id="add-to-batch-btn"
+              class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl font-bold text-sm text-[#082f73] bg-[#facc15] hover:bg-yellow-400 active:scale-[0.99] shadow-sm transition cursor-pointer"
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+              </svg>
+              Add to Print Batch
+            </button>
+          </div>
+        </div>
+
+        <!-- A4 Bulk Print Sheet Builder & Batch Queue -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5 sm:p-6">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-100">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-base font-bold text-slate-900">A4 Bulk Print Sheet Queue</h2>
+                <span
+                  id="batch-count-badge"
+                  class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-100 text-[#082f73]"
+                >
+                  0 Cards • 0 Pages
+                </span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">
+                Arranges 8 CR80 cards (85.6 × 54 mm) per A4 sheet with corner crop guides
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                id="clear-batch-btn"
+                disabled
+                class="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+              >
+                Clear Batch
+              </button>
+              <button
+                type="button"
+                id="print-a4-btn"
+                disabled
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:pointer-events-none shadow-sm transition cursor-pointer"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                </svg>
+                Print A4 Sheet (8 Cards/Page)
+              </button>
+            </div>
+          </div>
+
+          <!-- Empty State -->
+          <div id="batch-empty-state" class="py-8 px-4 text-center border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/60">
+            <p class="text-sm font-semibold text-slate-700">No student cards queued for A4 printing yet</p>
+            <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+              Click <span class="font-bold text-slate-700">"Add to Print Batch"</span> above after typing each student's details, or use <span class="font-bold text-slate-700">"CSV Bulk Import"</span> to generate an entire class at once.
+            </p>
+          </div>
+
+          <!-- Queued Cards Thumbnail Grid -->
+          <div id="batch-cards-grid" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3.5"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- CSV Bulk Import Modal -->
+  <div
+    id="csv-modal"
+    class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="csv-modal-title"
+  >
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-6 py-4 bg-[#082f73] text-white flex items-center justify-between">
+        <div>
+          <h3 id="csv-modal-title" class="text-base font-extrabold">CSV Bulk Student Import</h3>
+          <p class="text-xs text-blue-200">Generate multiple ID cards with automatic PEN barcodes into your A4 Print Queue</p>
+        </div>
+        <button type="button" id="close-csv-modal-btn" class="p-1.5 rounded-lg hover:bg-white/15 text-white cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-6 overflow-y-auto space-y-4">
+        <div class="bg-blue-50/80 border border-blue-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-1">
+          <p class="font-bold text-[#082f73]">Required CSV Column Order:</p>
+          <code class="block bg-white px-2.5 py-1.5 rounded border border-blue-200 font-mono text-[11px] text-slate-800">
+            Name,Father,Mother,DOB,PEN,Mob,Village
+          </code>
+          <p class="text-slate-500 pt-1">You can upload a <span class="font-semibold">.csv</span> file or paste spreadsheet rows directly below.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            Upload .CSV File
+            <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
+          </label>
+
+          <button
+            type="button"
+            id="fill-sample-csv-btn"
+            class="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+          >
+            Insert 4 Sample Students
+          </button>
+        </div>
+
+        <textarea
+          id="csv-textarea"
+          rows="7"
+          placeholder="Name,Father,Mother,DOB,PEN,Mob,Village&#10;Md. Rafiq Alam,Md. Saiful Islam,Mrs. Rokeya Begum,15-08-2016,1234567890,9876543210,Dimthi"
+          class="w-full p-3.5 rounded-xl border border-slate-300 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#082f73]"
+        ></textarea>
+
+        <div id="csv-progress-bar-wrap" class="hidden space-y-1.5">
+          <div class="flex justify-between text-xs font-semibold text-[#082f73]">
+            <span id="csv-progress-label">Generating cards...</span>
+            <span id="csv-progress-pct">0%</span>
+          </div>
+          <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+            <div id="csv-progress-fill" class="h-full bg-[#082f73] transition-all duration-150" style="width: 0%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+        <button
+          type="button"
+          id="cancel-csv-btn"
+          class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          id="process-csv-btn"
+          class="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#082f73] hover:bg-blue-900 shadow-sm cursor-pointer"
+        >
+          Generate & Add to Print Batch
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * DIMTHI FP SCHOOL — Student Identity Card Generator Engine
+     * Features:
+     * 1. Real-time reactive data binding onto canonical 1012x638 CR80 card template
+     * 2. Responsive auto-scaling preview stage for mobile, tablet, and desktop
+     * 3. Student portrait upload with interactive Zoom & X/Y framing controls
+     * 4. Automatic Code 128 barcode generation from PEN (JsBarcode + pure-JS SVG fallback)
+     * 5. High-resolution PNG export via offscreen unscaled html2canvas capture
+     * 6. CSV Bulk Importer + A4 Print Sheet Builder (8 CR80 cards per A4 page with cut guides)
+     */
+
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. PURE-JS CODE 128B FALLBACK ENCODER (Guarantees barcode rendering offline)
+      // =========================================================================
+      const CODE128_PATTERNS = [
+        "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
+        "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
+        "221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
+        "212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
+        "231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
+        "231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
+        "314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
+        "112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
+        "111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
+        "214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
+        "114131","311141","411131","211412","211214","211232","2331112"
+      ];
+
+      function renderFallbackCode128SVG(svgEl, textValue) {
+        const clean = (textValue || '0000000000').replace(/[^\x20-\x7E]/g, '') || '0000000000';
+        const codes = [104]; // Start Code B
+        let checksum = 104;
+        for (let i = 0; i < clean.length; i++) {
+          const val = clean.charCodeAt(i) - 32;
+          codes.push(val);
+          checksum += val * (i + 1);
+        }
+        codes.push(checksum % 103);
+        codes.push(106); // Stop
+
+        const fullPattern = codes.map(c => CODE128_PATTERNS[c]).join('');
+        let totalUnits = 0;
+        for (let i = 0; i < fullPattern.length; i++) {
+          totalUnits += parseInt(fullPattern[i], 10);
+        }
+
+        const svgWidth = 396;
+        const svgHeight = 58;
+        const moduleW = svgWidth / totalUnits;
+        let x = 0;
+        let rects = '';
+
+        for (let i = 0; i < fullPattern.length; i++) {
+          const w = parseInt(fullPattern[i], 10) * moduleW;
+          if (i % 2 === 0) {
+            rects += `<rect x="${x.toFixed(2)}" y="0" width="${w.toFixed(2)}" height="${svgHeight}" fill="#000000" />`;
+          }
+          x += w;
+        }
+
+        svgEl.setAttribute('viewBox', `0 0 ${svgWidth} ${svgHeight}`);
+        svgEl.setAttribute('width', String(svgWidth));
+        svgEl.setAttribute('height', String(svgHeight));
+        svgEl.innerHTML = rects;
+      }
+
+      function updateBarcode(penText) {
+        const svgEl = document.getElementById('card-barcode-svg');
+        const value = (penText || '').trim() || '0000000000';
+
+        try {
+          if (typeof window.JsBarcode === 'function') {
+            window.JsBarcode(svgEl, value, {
+              format: 'CODE128',
+              lineColor: '#000000',
+              background: 'transparent',
+              width: 2.5,
+              height: 56,
+              displayValue: false,
+              margin: 0
+            });
+            svgEl.style.height = '58px';
+            svgEl.style.maxWidth = '396px';
+          } else {
+            renderFallbackCode128SVG(svgEl, value);
+          }
+        } catch (err) {
+          renderFallbackCode128SVG(svgEl, value);
+        }
+      }
+
+      // =========================================================================
+      // 2. TOAST NOTIFICATION SYSTEM (Non-blocking UI feedback)
+      // =========================================================================
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        const palette = {
+          success: 'bg-emerald-900 text-white border-emerald-700',
+          error: 'bg-rose-900 text-white border-rose-700',
+          info: 'bg-[#082f73] text-white border-blue-700'
+        };
+        toast.className = `pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium transition-all duration-200 transform translate-y-2 opacity-0 ${palette[type] || palette.info}`;
+        toast.innerHTML = `<span>${message}</span>`;
+        container.appendChild(toast);
+
+        requestAnimationFrame(() => {
+          toast.classList.remove('translate-y-2', 'opacity-0');
+        });
+
+        setTimeout(() => {
+          toast.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => toast.remove(), 220);
+        }, 3200);
+      }
+
+      // =========================================================================
+      // 3. APPLICATION STATE & LIVE PREVIEW BINDINGS
+      // =========================================================================
+      const state = {
+        photoDataUrl: '',
+        zoom: 100,
+        panX: 0,
+        panY: 0,
+        batchCards: [] // Array of { id, name, pen, dataUrl }
+      };
+
+      const fieldMap = [
+        { inputId: 'input-name', targetId: 'card-val-name', fallback: '—' },
+        { inputId: 'input-father', targetId: 'card-val-father', fallback: '—' },
+        { inputId: 'input-mother', targetId: 'card-val-mother', fallback: '—' },
+        { inputId: 'input-dob', targetId: 'card-val-dob', fallback: '—' },
+        { inputId: 'input-pen', targetId: 'card-val-pen', fallback: '—' },
+        { inputId: 'input-mob', targetId: 'card-val-mob', fallback: '—' },
+        { inputId: 'input-village', targetId: 'card-val-village', fallback: '—' }
+      ];
+
+      function syncAllTextFields() {
+        fieldMap.forEach(({ inputId, targetId, fallback }) => {
+          const inputEl = document.getElementById(inputId);
+          const targetEl = document.getElementById(targetId);
+          const val = inputEl.value.trim();
+          targetEl.textContent = val || fallback;
+
+          // Auto-adjust font size slightly if a student's name is unusually long
+          if (val.length > 26) {
+            targetEl.style.fontSize = '20px';
+          } else if (val.length > 21) {
+            targetEl.style.fontSize = '22px';
+          } else {
+            targetEl.style.fontSize = '24px';
+          }
+        });
+
+        const penVal = document.getElementById('input-pen').value;
+        updateBarcode(penVal);
+      }
+
+      fieldMap.forEach(({ inputId }) => {
+        document.getElementById(inputId).addEventListener('input', syncAllTextFields);
+      });
+
+      // Native Calendar Date Picker -> DD-MM-YYYY formatter
+      document.getElementById('native-dob-picker').addEventListener('change', function (e) {
+        if (!e.target.value) return;
+        const parts = e.target.value.split('-'); // [YYYY, MM, DD]
+        if (parts.length === 3) {
+          document.getElementById('input-dob').value = `${parts[2]}-${parts[1]}-${parts[0]}`;
+          syncAllTextFields();
+        }
+      });
+
+      // Clear Form / Load Sample Buttons
+      document.getElementById('clear-form-btn').addEventListener('click', () => {
+        fieldMap.forEach(({ inputId }) => {
+          document.getElementById(inputId).value = '';
+        });
+        clearStudentPhoto();
+        syncAllTextFields();
+        document.getElementById('input-name').focus();
+        showToast('Form cleared for next student.', 'info');
+      });
+
+      document.getElementById('load-sample-btn').addEventListener('click', () => {
+        document.getElementById('input-name').value = 'Md. Rafiq Alam';
+        document.getElementById('input-father').value = 'Md. Saiful Islam';
+        document.getElementById('input-mother').value = 'Mrs. Rokeya Begum';
+        document.getElementById('input-dob').value = '15-08-2016';
+        document.getElementById('input-pen').value = '1234567890';
+        document.getElementById('input-mob').value = '9876543210';
+        document.getElementById('input-village').value = 'Dimthi';
+        syncAllTextFields();
+        showToast('Sample student data loaded.', 'info');
+      });
+
+      // =========================================================================
+      // 4. RESPONSIVE PREVIEW SCALING (Fits 1012x638 card cleanly on any device)
+      // =========================================================================
+      function updatePreviewScale() {
+        const outer = document.getElementById('preview-scale-outer');
+        const inner = document.getElementById('preview-scale-inner');
+        if (!outer || !inner) return;
+
+        const availableWidth = outer.clientWidth;
+        const scale = Math.min(1, availableWidth / 1012);
+        inner.style.transform = `scale(${scale})`;
+        outer.style.height = `${Math.round(638 * scale)}px`;
+      }
+
+      window.addEventListener('resize', updatePreviewScale);
+      if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(updatePreviewScale).observe(document.getElementById('preview-scale-outer'));
+      }
+
+      // Trim Guides Toggle
+      document.getElementById('toggle-cut-guides').addEventListener('change', function (e) {
+        const guides = document.getElementById('card-cut-guides');
+        guides.classList.toggle('hidden', !e.target.checked);
+      });
+
+      // =========================================================================
+      // 5. STUDENT PHOTO UPLOAD & FRAMING CONTROLS
+      // =========================================================================
+      const photoDropzone = document.getElementById('photo-dropzone');
+      const photoFileInput = document.getElementById('photo-file-input');
+      const cardStudentPhoto = document.getElementById('card-student-photo');
+      const cardPhotoPlaceholder = document.getElementById('card-photo-placeholder');
+      const removePhotoBtn = document.getElementById('remove-photo-btn');
+
+      function applyPhotoTransform() {
+        const scale = state.zoom / 100;
+        cardStudentPhoto.style.transform = `scale(${scale}) translate(${state.panX}px, ${state.panY}px)`;
+        document.getElementById('photo-zoom-val').textContent = `${state.zoom}%`;
+        document.getElementById('photo-pan-x-val').textContent = `${state.panX}px`;
+        document.getElementById('photo-pan-y-val').textContent = `${state.panY}px`;
+      }
+
+      function handlePhotoFile(file) {
+        if (!file || !file.type.startsWith('image/')) {
+          showToast('Please select a valid image file (JPG, PNG, WEBP).', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = function (evt) {
+          state.photoDataUrl = evt.target.result;
+          cardStudentPhoto.src = state.photoDataUrl;
+          cardStudentPhoto.classList.remove('hidden');
+          cardPhotoPlaceholder.classList.add('hidden');
+          removePhotoBtn.classList.remove('hidden');
+          state.zoom = 100;
+          state.panX = 0;
+          state.panY = 0;
+          document.getElementById('photo-zoom').value = 100;
+          document.getElementById('photo-pan-x').value = 0;
+          document.getElementById('photo-pan-y').value = 0;
+          applyPhotoTransform();
+          showToast('Student photo placed in frame.', 'success');
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function clearStudentPhoto() {
+        state.photoDataUrl = '';
+        cardStudentPhoto.src = '';
+        cardStudentPhoto.classList.add('hidden');
+        cardPhotoPlaceholder.classList.remove('hidden');
+        removePhotoBtn.classList.add('hidden');
+        photoFileInput.value = '';
+      }
+
+      photoDropzone.addEventListener('click', () => photoFileInput.click());
+      photoFileInput.addEventListener('change', (e) => handlePhotoFile(e.target.files[0]));
+
+      photoDropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        photoDropzone.classList.add('border-[#082f73]', 'bg-blue-50');
+      });
+      photoDropzone.addEventListener('dragleave', () => {
+        photoDropzone.classList.remove('border-[#082f73]', 'bg-blue-50');
+      });
+      photoDropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        photoDropzone.classList.remove('border-[#082f73]', 'bg-blue-50');
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          handlePhotoFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      removePhotoBtn.addEventListener('click', clearStudentPhoto);
+
+      document.getElementById('photo-zoom').addEventListener('input', (e) => {
+        state.zoom = parseInt(e.target.value, 10);
+        applyPhotoTransform();
+      });
+      document.getElementById('photo-pan-x').addEventListener('input', (e) => {
+        state.panX = parseInt(e.target.value, 10);
+        applyPhotoTransform();
+      });
+      document.getElementById('photo-pan-y').addEventListener('input', (e) => {
+        state.panY = parseInt(e.target.value, 10);
+        applyPhotoTransform();
+      });
+      document.getElementById('reset-framing-btn').addEventListener('click', () => {
+        state.zoom = 100;
+        state.panX = 0;
+        state.panY = 0;
+        document.getElementById('photo-zoom').value = 100;
+        document.getElementById('photo-pan-x').value = 0;
+        document.getElementById('photo-pan-y').value = 0;
+        applyPhotoTransform();
+      });
+
+      // =========================================================================
+      // 6. BRANDING OVERRIDES ACCORDION
+      // =========================================================================
+      const accordionBtn = document.getElementById('branding-accordion-toggle');
+      const accordionPanel = document.getElementById('branding-accordion-panel');
+      const accordionChevron = document.getElementById('branding-chevron');
+
+      accordionBtn.addEventListener('click', () => {
+        const isOpen = !accordionPanel.classList.contains('hidden');
+        accordionPanel.classList.toggle('hidden', isOpen);
+        accordionBtn.setAttribute('aria-expanded', String(!isOpen));
+        accordionChevron.style.transform = isOpen ? 'rotate(0deg)' : 'rotate(180deg)';
+      });
+
+      document.getElementById('brand-school-name').addEventListener('input', (e) => {
+        document.getElementById('card-school-title').textContent = e.target.value || 'DIMTHI FP SCHOOL';
+      });
+      document.getElementById('brand-school-sub').addEventListener('input', (e) => {
+        document.getElementById('card-school-subtitle').textContent = e.target.value || 'Dimthi, Islampur South Circle, U/D';
+      });
+      document.getElementById('brand-dise').addEventListener('input', (e) => {
+        document.getElementById('card-dise-text').textContent = e.target.value || 'DISE : 19040805302';
+      });
+      document.getElementById('brand-motto').addEventListener('input', (e) => {
+        document.getElementById('card-footer-motto').textContent = e.target.value || 'Education for a Better Tomorrow';
+      });
+
+      function bindAssetOverride(inputId, imgId, defaultElId) {
+        document.getElementById(inputId).addEventListener('change', (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (evt) => {
+            const img = document.getElementById(imgId);
+            img.src = evt.target.result;
+            img.classList.remove('hidden');
+            if (defaultElId) {
+              document.getElementById(defaultElId).classList.add('hidden');
+            }
+            showToast('Custom branding graphic applied.', 'success');
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      bindAssetOverride('upload-custom-sig', 'card-custom-sig-img', 'card-default-sig-svg');
+      bindAssetOverride('upload-custom-crest', 'card-custom-crest-img', 'card-default-crest-svg');
+      bindAssetOverride('upload-custom-bg', 'card-custom-bg-img', 'card-vector-artwork');
+
+      document.getElementById('reset-branding-btn').addEventListener('click', () => {
+        document.getElementById('brand-school-name').value = 'DIMTHI FP SCHOOL';
+        document.getElementById('brand-school-sub').value = 'Dimthi, Islampur South Circle, U/D';
+        document.getElementById('brand-dise').value = 'DISE : 19040805302';
+        document.getElementById('brand-motto').value = 'Education for a Better Tomorrow';
+
+        document.getElementById('card-school-title').textContent = 'DIMTHI FP SCHOOL';
+        document.getElementById('card-school-subtitle').textContent = 'Dimthi, Islampur South Circle, U/D';
+        document.getElementById('card-dise-text').textContent = 'DISE : 19040805302';
+        document.getElementById('card-footer-motto').textContent = 'Education for a Better Tomorrow';
+
+        ['card-custom-sig-img', 'card-custom-crest-img', 'card-custom-bg-img'].forEach((id) => {
+          const el = document.getElementById(id);
+          el.src = '';
+          el.classList.add('hidden');
+        });
+        ['card-default-sig-svg', 'card-default-crest-svg', 'card-vector-artwork'].forEach((id) => {
+          document.getElementById(id).classList.remove('hidden');
+        });
+        ['upload-custom-sig', 'upload-custom-crest', 'upload-custom-bg'].forEach((id) => {
+          document.getElementById(id).value = '';
+        });
+
+        showToast('School branding reset to original template.', 'info');
+      });
+
+      // =========================================================================
+      // 7. HIGH-RESOLUTION OFFSCREEN CAPTURE ENGINE (300-DPI Ready)
+      // =========================================================================
+      async function captureMasterCardDataUrl(scaleFactor = 2) {
+        const masterNode = document.getElementById('id-card-master');
+        const stage = document.getElementById('offscreen-capture-stage');
+
+        // Clone node into unscaled 1012x638 offscreen stage so CSS preview transform never affects export
+        const clone = masterNode.cloneNode(true);
+        clone.style.transform = 'none';
+        clone.style.boxShadow = 'none';
+        // Ensure trim guides are hidden in exported PNGs
+        const cloneGuides = clone.querySelector('#card-cut-guides');
+        if (cloneGuides) cloneGuides.classList.add('hidden');
+
+        stage.innerHTML = '';
+        stage.appendChild(clone);
+
+        // Allow fonts/SVGs to settle for one frame
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+
+        if (typeof window.html2canvas !== 'function') {
+          throw new Error('html2canvas library failed to load.');
+        }
+
+        const canvas = await window.html2canvas(clone, {
+          scale: scaleFactor,
+          width: 1012,
+          height: 638,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false
+        });
+
+        stage.innerHTML = '';
+        return canvas.toDataURL('image/png', 1.0);
+      }
+
+      // Download Single High-Res PNG
+      document.getElementById('download-png-btn').addEventListener('click', async function () {
+        const btn = this;
+        const origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `<span class="animate-pulse">Rendering 300-DPI PNG...</span>`;
+
+        try {
+          const dataUrl = await captureMasterCardDataUrl(3); // 3036 x 1914 px
+          const rawName = document.getElementById('input-name').value.trim() || 'Student';
+          const rawPen = document.getElementById('input-pen').value.trim() || 'ID';
+          const safeName = rawName.replace(/[^a-zA-Z0-9_-]+/g, '_');
+          const safePen = rawPen.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+          const link = document.createElement('a');
+          link.download = `${safeName}_${safePen}_ID_Card.png`;
+          link.href = dataUrl;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+
+          showToast(`Downloaded ${safeName}_${safePen}_ID_Card.png`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('Could not generate PNG. Please try again.', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      });
+
+      // =========================================================================
+      // 8. A4 BULK PRINT QUEUE & SHEET BUILDER (8 Cards per A4 Page)
+      // =========================================================================
+      function renderBatchQueueUI() {
+        const count = state.batchCards.length;
+        const pages = count === 0 ? 0 : Math.ceil(count / 8);
+
+        document.getElementById('batch-count-badge').textContent =
+          `${count} ${count === 1 ? 'Card' : 'Cards'} • ${pages} ${pages === 1 ? 'A4 Page' : 'A4 Pages'}`;
+
+        const printBtn = document.getElementById('print-a4-btn');
+        const clearBtn = document.getElementById('clear-batch-btn');
+        const emptyState = document.getElementById('batch-empty-state');
+        const grid = document.getElementById('batch-cards-grid');
+
+        printBtn.disabled = count === 0;
+        clearBtn.disabled = count === 0;
+
+        if (count === 0) {
+          emptyState.classList.remove('hidden');
+          grid.classList.add('hidden');
+          grid.innerHTML = '';
+          return;
+        }
+
+        emptyState.classList.add('hidden');
+        grid.classList.remove('hidden');
+
+        grid.innerHTML = state.batchCards
+          .map(
+            (item, idx) => `
+            <div class="group relative bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex flex-col gap-2 shadow-2xs">
+              <div class="relative rounded-lg overflow-hidden border border-slate-200 bg-white">
+                <img src="${item.dataUrl}" alt="${item.name}" class="w-full h-auto block" />
+                <span class="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-slate-900/75 text-white text-[10px] font-bold">
+                  #${idx + 1}
+                </span>
+                <button
+                  type="button"
+                  data-remove-id="${item.id}"
+                  title="Remove from batch"
+                  class="remove-batch-item-btn absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center shadow cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              <div class="flex items-center justify-between px-1 text-xs">
+                <span class="font-bold text-slate-800 truncate">${item.name || 'Unnamed Student'}</span>
+                <span class="font-mono text-[11px] text-slate-500 shrink-0 ml-2">PEN: ${item.pen || 'N/A'}</span>
+              </div>
+            </div>
+          `
+          )
+          .join('');
+
+        grid.querySelectorAll('.remove-batch-item-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idToRemove = btn.getAttribute('data-remove-id');
+            state.batchCards = state.batchCards.filter((c) => c.id !== idToRemove);
+            renderBatchQueueUI();
+          });
+        });
+      }
+
+      document.getElementById('add-to-batch-btn').addEventListener('click', async function () {
+        const btn = this;
+        const origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `<span>Adding to Batch...</span>`;
+
+        try {
+          const dataUrl = await captureMasterCardDataUrl(2);
+          state.batchCards.push({
+            id: `card_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: document.getElementById('input-name').value.trim() || 'Student',
+            pen: document.getElementById('input-pen').value.trim() || '0000000000',
+            dataUrl
+          });
+          renderBatchQueueUI();
+          showToast(`Added card to A4 Print Queue (${state.batchCards.length} total).`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('Failed to snapshot card for batch.', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      });
+
+      document.getElementById('clear-batch-btn').addEventListener('click', () => {
+        state.batchCards = [];
+        renderBatchQueueUI();
+        showToast('Print batch cleared.', 'info');
+      });
+
+      // Build A4 Print Sheet (8 CR80 cards per page) and invoke browser Print Dialog
+      document.getElementById('print-a4-btn').addEventListener('click', () => {
+        if (state.batchCards.length === 0) return;
+
+        const printRoot = document.getElementById('a4-print-root');
+        printRoot.innerHTML = '';
+
+        for (let i = 0; i < state.batchCards.length; i += 8) {
+          const pageChunk = state.batchCards.slice(i, i + 8);
+          const pageDiv = document.createElement('div');
+          pageDiv.className = 'a4-page';
+
+          pageChunk.forEach((card) => {
+            const slot = document.createElement('div');
+            slot.className = 'a4-card-slot';
+            slot.innerHTML = `
+              <span class="crop-mark crop-tl"></span>
+              <span class="crop-mark crop-tr"></span>
+              <span class="crop-mark crop-bl"></span>
+              <span class="crop-mark crop-br"></span>
+              <img src="${card.dataUrl}" alt="${card.name}" />
+            `;
+            pageDiv.appendChild(slot);
+          });
+
+          printRoot.appendChild(pageDiv);
+        }
+
+        window.print();
+      });
+
+      // =========================================================================
+      // 9. CSV BULK IMPORT MODAL & BATCH GENERATOR
+      // =========================================================================
+      const csvModal = document.getElementById('csv-modal');
+      const csvTextarea = document.getElementById('csv-textarea');
+
+      document.getElementById('open-csv-modal-btn').addEventListener('click', () => {
+        csvModal.classList.remove('hidden');
+      });
+
+      function closeCsvModal() {
+        csvModal.classList.add('hidden');
+        document.getElementById('csv-progress-bar-wrap').classList.add('hidden');
+      }
+
+      document.getElementById('close-csv-modal-btn').addEventListener('click', closeCsvModal);
+      document.getElementById('cancel-csv-btn').addEventListener('click', closeCsvModal);
+
+      document.getElementById('fill-sample-csv-btn').addEventListener('click', () => {
+        csvTextarea.value = [
+          'Name,Father,Mother,DOB,PEN,Mob,Village',
+          'Md. Rafiq Alam,Md. Saiful Islam,Mrs. Rokeya Begum,15-08-2016,1234567890,9876543210,Dimthi',
+          'Amina Khatun,Abdul Karim,Hasina Begum,22-03-2017,1234567891,9876543211,Dimthi',
+          'Rohan Das,Subhash Das,Mita Das,10-11-2016,1234567892,9876543212,Islampur',
+          'Sadia Parvin,Habibur Rahman,Nargis Sultana,04-05-2017,1234567893,9876543213,Dimthi'
+        ].join('\n');
+      });
+
+      document.getElementById('csv-file-input').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+          csvTextarea.value = evt.target.result;
+        };
+        reader.readAsText(file);
+      });
+
+      function parseCsvRows(rawText) {
+        const lines = rawText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        const records = [];
+        lines.forEach((line, index) => {
+          // Simple CSV splitter supporting quoted fields
+          const cols = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || line.split(',');
+          const clean = cols.map((c) => c.replace(/^"|"$/g, '').trim());
+
+          // Skip header row if detected
+          if (index === 0 && clean[0].toLowerCase() === 'name' && (clean[4] || '').toLowerCase() === 'pen') {
+            return;
+          }
+
+          if (clean.length >= 2) {
+            records.push({
+              name: clean[0] || '',
+              father: clean[1] || '',
+              mother: clean[2] || '',
+              dob: clean[3] || '',
+              pen: clean[4] || '0000000000',
+              mob: clean[5] || '',
+              village: clean[6] || ''
+            });
+          }
+        });
+        return records;
+      }
+
+      document.getElementById('process-csv-btn').addEventListener('click', async function () {
+        const records = parseCsvRows(csvTextarea.value);
+        if (records.length === 0) {
+          showToast('Please enter at least one valid CSV student row.', 'error');
+          return;
+        }
+
+        const btn = this;
+        btn.disabled = true;
+        const progressWrap = document.getElementById('csv-progress-bar-wrap');
+        const progressLabel = document.getElementById('csv-progress-label');
+        const progressPct = document.getElementById('csv-progress-pct');
+        const progressFill = document.getElementById('csv-progress-fill');
+        progressWrap.classList.remove('hidden');
+
+        // Save current form state to restore after batch generation
+        const savedForm = {
+          name: document.getElementById('input-name').value,
+          father: document.getElementById('input-father').value,
+          mother: document.getElementById('input-mother').value,
+          dob: document.getElementById('input-dob').value,
+          pen: document.getElementById('input-pen').value,
+          mob: document.getElementById('input-mob').value,
+          village: document.getElementById('input-village').value
+        };
+
+        try {
+          for (let i = 0; i < records.length; i++) {
+            const rec = records[i];
+            const pct = Math.round(((i + 1) / records.length) * 100);
+            progressLabel.textContent = `Generating card ${i + 1} of ${records.length}: ${rec.name}`;
+            progressPct.textContent = `${pct}%`;
+            progressFill.style.width = `${pct}%`;
+
+            document.getElementById('input-name').value = rec.name;
+            document.getElementById('input-father').value = rec.father;
+            document.getElementById('input-mother').value = rec.mother;
+            document.getElementById('input-dob').value = rec.dob;
+            document.getElementById('input-pen').value = rec.pen;
+            document.getElementById('input-mob').value = rec.mob;
+            document.getElementById('input-village').value = rec.village;
+            syncAllTextFields();
+
+            const dataUrl = await captureMasterCardDataUrl(2);
+            state.batchCards.push({
+              id: `csv_${Date.now()}_${i}`,
+              name: rec.name,
+              pen: rec.pen,
+              dataUrl
+            });
+          }
+
+          renderBatchQueueUI();
+          closeCsvModal();
+          showToast(`Generated ${records.length} student ID cards into A4 Print Queue!`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('Error while generating batch cards.', 'error');
+        } finally {
+          // Restore previous active form values
+          document.getElementById('input-name').value = savedForm.name;
+          document.getElementById('input-father').value = savedForm.father;
+          document.getElementById('input-mother').value = savedForm.mother;
+          document.getElementById('input-dob').value = savedForm.dob;
+          document.getElementById('input-pen').value = savedForm.pen;
+          document.getElementById('input-mob').value = savedForm.mob;
+          document.getElementById('input-village').value = savedForm.village;
+          syncAllTextFields();
+          btn.disabled = false;
+        }
+      });
+
+      // =========================================================================
+      // 10. INITIALIZATION ON LOAD
+      // =========================================================================
+      window.addEventListener('DOMContentLoaded', () => {
+        syncAllTextFields();
+        updatePreviewScale();
+      });
+    })();
+  </script>
+</body>
+</html>
+```
